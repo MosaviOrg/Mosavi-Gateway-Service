@@ -1,0 +1,373 @@
+{
+  "logging": {
+    "logs": {
+      "default": {
+        "level": "INFO",
+        "writer": { "output": "stderr" },
+        "encoder": {
+          "format": "filter",
+          "wrap": { "format": "json" },
+          "fields": {
+            "request>headers>Pubkey": { "filter": "delete" },
+            "request>headers>Sign": { "filter": "delete" },
+            "request>headers>Token-Id": { "filter": "delete" },
+            "request>headers>Authorization": { "filter": "delete" },
+            "request>headers>Proxy-Authorization": { "filter": "delete" },
+            "request>headers>Cookie": { "filter": "delete" },
+            "request>headers>Device-Id": { "filter": "delete" },
+            "request>headers>Username": { "filter": "delete" },
+            "request>headers>User-Agent": { "filter": "delete" },
+            "request>headers>X-Forwarded-For": { "filter": "delete" },
+            "request>headers>X-Real-Ip": { "filter": "delete" },
+            "request>headers>Cf-Connecting-Ip": { "filter": "delete" },
+            "request>headers>Cf-Connecting-Ipv6": { "filter": "delete" },
+            "request>headers>True-Client-Ip": { "filter": "delete" },
+            "request>headers>X-Client-Ip": { "filter": "delete" },
+            "request>headers>Forwarded": { "filter": "delete" },
+            "request>remote_ip": { "filter": "delete" },
+            "request>remote_port": { "filter": "delete" },
+            "request>client_ip": { "filter": "delete" },
+            "request>uri": {
+              "filter": "multi_regexp",
+              "operations": [
+                {
+                  "regexp": "(?i)((?:/|%2f)(?:d|%64)(?:o|%6f)(?:w|%77)(?:n|%6e)(?:l|%6c)(?:o|%6f)(?:a|%61)(?:d|%64))(?:/|%2f).*",
+                  "value": "${1}/*"
+                },
+                {
+                  "regexp": "(?i)((?:/|%2f)(?:o|%6f)(?:r|%72)(?:g|%67))(?:[/?#]|%2f|$).*",
+                  "value": "${1}/*"
+                },
+                {
+                  "regexp": "(?i)([?&](?:(?:p|%70|%50)(?:u|%75|%55)(?:b|%62|%42)(?:k|%6b|%4b)(?:e|%65|%45)(?:y|%79|%59)|(?:s|%73|%53)(?:i|%69|%49)(?:g|%67|%47)(?:n|%6e|%4e)|(?:t|%74|%54)(?:i|%69|%49)(?:m|%6d|%4d)(?:e|%65|%45)(?:s|%73|%53)(?:t|%74|%54)(?:a|%61|%41)(?:m|%6d|%4d)(?:p|%70|%50)|(?:t|%74|%54)(?:o|%6f|%4f)(?:k|%6b|%4b)(?:e|%65|%45)(?:n|%6e|%4e)(?:[-_]|%2d|%5f)?(?:i|%69|%49)(?:d|%64|%44))=)[^&]*",
+                  "value": "${1}REDACTED"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "apps": {
+    "http": {
+      "servers": {
+        "gateway": {
+          "listen": [":8088"],
+          "automatic_https": { "disable": true },
+          "routes": [
+            {
+              "handle": [{ "handler": "headers", "request": { "delete": ["X-Mosavi-Via"] } }]
+            },
+            {
+              "match": [{ "not": [{ "method": ["CONNECT"] }] }],
+              "handle": [{ "handler": "request_body", "max_size": 8388608 }]
+            },
+            {
+              "match": [{ "path": ["/v1/timestamp"] }],
+              "handle": [{ "handler": "timestampHandler" }],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/health"] }],
+              "handle": [{ "handler": "static_response", "status_code": 200, "body": "ok" }],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/env", "/devTest"] }],
+              "handle": [
+                {
+                  "handler": "deployEnvHandler",
+                  "file_path": "internal/data/dev-env.json",
+                  "allowed_hosts": ["localhost", "127.0.0.1"]
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [
+                {
+                  "path": [
+                    "/api/v1/group/user_groups",
+                    "/api/v1/group/user_groups/*",
+                    "/api/v1/group/user-groups",
+                    "/api/v1/group/user-groups/*"
+                  ]
+                }
+              ],
+              "handle": [{ "handler": "static_response", "status_code": 403 }],
+              "terminal": true
+            },
+            {
+              "match": [
+                {
+                  "path": [
+                    "/api/v1/internal",
+                    "/api/v1/internal/*",
+                    "/api/v1/ephemeral/internal",
+                    "/api/v1/ephemeral/internal/*",
+                    "/api/v2/internal",
+                    "/api/v2/internal/*",
+                    "/internal",
+                    "/internal/*"
+                  ]
+                }
+              ],
+              "handle": [{ "handler": "static_response", "status_code": 403 }],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/api/v1/download/info", "/api/v1/download/info/*", "/api/v2/upload/*", "/api/v2/download/*"] }],
+              "handle": [
+                {
+                  "handler": "headers",
+                  "response": {
+                    "set": { "Content-Security-Policy": ["sandbox"], "X-Content-Type-Options": ["nosniff"] },
+                    "deferred": true
+                  }
+                },
+                { "handler": "requestVerifyHandler", "verify_sign": true },
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [{ "dial": "127.0.0.1:8300" }],
+                  "headers": {
+                    "request": {
+                      "set": { "X-Forwarded-For": ["{http.vars.client_ip}"], "X-Real-IP": ["{http.vars.client_ip}"] },
+                      "delete": ["Cf-Connecting-Ip"]
+                    }
+                  }
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/api/v1/download/*"] }],
+              "handle": [
+                {
+                  "handler": "headers",
+                  "response": {
+                    "set": { "Content-Security-Policy": ["sandbox"], "X-Content-Type-Options": ["nosniff"] },
+                    "deferred": true
+                  }
+                },
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [{ "dial": "127.0.0.1:8300" }],
+                  "headers": {
+                    "request": {
+                      "set": { "X-Forwarded-For": ["{http.vars.client_ip}"], "X-Real-IP": ["{http.vars.client_ip}"] },
+                      "delete": ["Cf-Connecting-Ip"]
+                    }
+                  }
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/api/v1/links/preview"] }],
+              "handle": [
+                { "handler": "requestVerifyHandler", "verify_sign": false },
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [{ "dial": "127.0.0.1:2445" }],
+                  "headers": {
+                    "request": {
+                      "set": { "X-Forwarded-For": ["{http.vars.client_ip}"], "X-Real-IP": ["{http.vars.client_ip}"] },
+                      "delete": ["Cf-Connecting-Ip"]
+                    }
+                  }
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/api/*", "/api"] }],
+              "handle": [
+                { "handler": "requestVerifyHandler", "verify_sign": true },
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [{ "dial": "127.0.0.1:2445" }],
+                  "headers": {
+                    "request": {
+                      "set": { "X-Forwarded-For": ["{http.vars.client_ip}"], "X-Real-IP": ["{http.vars.client_ip}"] },
+                      "delete": ["Cf-Connecting-Ip"]
+                    }
+                  }
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/ws"] }],
+              "handle": [
+                { "handler": "requestVerifyHandler", "verify_sign": true },
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [{ "dial": "127.0.0.1:9000" }],
+                  "headers": {
+                    "request": {
+                      "set": { "X-Forwarded-For": ["{http.vars.client_ip}"], "X-Real-IP": ["{http.vars.client_ip}"] },
+                      "delete": ["Cf-Connecting-Ip"]
+                    }
+                  }
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [
+                {
+                  "path": [
+                    "/v2/ws/query/config",
+                    "/v2/ws/query/config/*",
+                    "/v2/ws/reload",
+                    "/v2/ws/reload/*",
+                    "/v2/ws/info",
+                    "/v2/ws/info/*",
+                    "/v2/ws/internal",
+                    "/v2/ws/internal/*"
+                  ]
+                }
+              ],
+              "handle": [{ "handler": "static_response", "status_code": 403 }],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/v2/ws/query"] }],
+              "handle": [
+                { "handler": "requestVerifyHandler", "verify_sign": true },
+                { "handler": "rewrite", "strip_path_prefix": "/v2/ws" },
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [{ "dial": "127.0.0.1:7447" }],
+                  "headers": {
+                    "request": {
+                      "set": { "X-Forwarded-For": ["{http.vars.client_ip}"], "X-Real-IP": ["{http.vars.client_ip}"] },
+                      "delete": ["Cf-Connecting-Ip"]
+                    }
+                  }
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/v2/ws", "/v2/ws/*"] }],
+              "handle": [
+                { "handler": "requestVerifyHandler", "verify_sign": true },
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [{ "dial": "127.0.0.1:7447" }],
+                  "headers": {
+                    "request": {
+                      "set": { "X-Forwarded-For": ["{http.vars.client_ip}"], "X-Real-IP": ["{http.vars.client_ip}"] },
+                      "delete": ["Cf-Connecting-Ip"]
+                    }
+                  }
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/v1/groups/*"] }],
+              "handle": [
+                { "handler": "requestVerifyHandler", "verify_sign": true },
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [{ "dial": "127.0.0.1:9004" }],
+                  "headers": {
+                    "request": {
+                      "set": { "X-Forwarded-For": ["{http.vars.client_ip}"], "X-Real-IP": ["{http.vars.client_ip}"] },
+                      "delete": ["Cf-Connecting-Ip"]
+                    }
+                  }
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/v1/channels", "/v1/channels/*"] }],
+              "handle": [
+                { "handler": "requestVerifyHandler", "verify_sign": true },
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [{ "dial": "127.0.0.1:8200" }],
+                  "headers": {
+                    "request": {
+                      "set": { "X-Forwarded-For": ["{http.vars.client_ip}"], "X-Real-IP": ["{http.vars.client_ip}"] },
+                      "delete": ["Cf-Connecting-Ip"]
+                    }
+                  }
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/v1/moments/*"] }],
+              "handle": [
+                { "handler": "requestVerifyHandler", "verify_sign": true },
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [{ "dial": "127.0.0.1:9001" }],
+                  "headers": {
+                    "request": {
+                      "set": { "X-Forwarded-For": ["{http.vars.client_ip}"], "X-Real-IP": ["{http.vars.client_ip}"] },
+                      "delete": ["Cf-Connecting-Ip"]
+                    }
+                  }
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/chat-callsvc-stream/hooks/stream", "/chat-callsvc-stream/health"] }],
+              "handle": [
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [{ "dial": "127.0.0.1:8400" }],
+                  "headers": {
+                    "request": {
+                      "set": { "X-Forwarded-For": ["{http.vars.client_ip}"], "X-Real-IP": ["{http.vars.client_ip}"] },
+                      "delete": ["Cf-Connecting-Ip"]
+                    }
+                  }
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/chat-callsvc-stream/*"] }],
+              "handle": [
+                { "handler": "requestVerifyHandler", "verify_sign": true },
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [{ "dial": "127.0.0.1:8400" }],
+                  "headers": {
+                    "request": {
+                      "set": { "X-Forwarded-For": ["{http.vars.client_ip}"], "X-Real-IP": ["{http.vars.client_ip}"] },
+                      "delete": ["Cf-Connecting-Ip"]
+                    }
+                  }
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/register_user"] }],
+              "handle": [{ "handler": "requestVerifyHandler", "verify_sign": true }],
+              "terminal": true
+            },
+            {
+              "match": [{ "path": ["/"] }],
+              "handle": [{ "handler": "static_response", "status_code": 200 }],
+              "terminal": true
+            },
+            {
+              "handle": [{ "handler": "static_response", "status_code": 403 }],
+              "terminal": true
+            }
+          ]
+        }
+      }
+    }
+  }
+}

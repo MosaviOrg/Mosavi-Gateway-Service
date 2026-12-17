@@ -1,0 +1,39 @@
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool, specifically when used with LiteIDE
+*.out
+
+/gateway
+/Mosavi-Gateway-Service
+/smoke
+/*.log
+/*.pid
+
+/.idea
+/node_modules
+/.gocache
+/.gomodcache
+
+cmd/server
+
+.nats-data
+
+.jetstream
+caddy-certs
+caddyconfig
+caddydata
+
+buildenv*
+
+*.bak
+
+# local configuration and data files (never commit real values)
+/env.toml
+/internal/data/
